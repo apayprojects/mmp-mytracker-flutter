@@ -11,37 +11,30 @@ class MmpMyTracker {
     required this.sdkKey,
     required this.backendOrigin,
     this.backendHeaders,
-  })  : _appId = null,
-        _appCheckToken = null {
+  }) {
     if (backendOrigin.scheme != 'https' || backendOrigin.host.isEmpty) {
       throw ArgumentError.value(backendOrigin, 'backendOrigin', 'Use HTTPS');
     }
     if (sdkKey.trim().isEmpty) throw ArgumentError('SDK key is required');
   }
 
-  MmpMyTracker.direct({
-    required this.sdkKey,
-    required String appId,
-    required Future<String?> Function() appCheckToken,
-  })  : backendOrigin = Uri.https('mmp.earnok.site'),
-        backendHeaders = null,
-        _appId = appId,
-        _appCheckToken = appCheckToken {
-    if (!RegExp(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
-        .hasMatch(appId)) {
-      throw ArgumentError.value(appId, 'appId', 'Use the MMP dashboard app ID');
+  factory MmpMyTracker.direct({
+    required String sdkKey,
+    required String apiKey,
+  }) {
+    if (apiKey.trim().isEmpty) {
+      throw ArgumentError('MMP API key is required');
     }
-    if (sdkKey.trim().isEmpty) throw ArgumentError('SDK key is required');
+    return MmpMyTracker(
+      sdkKey: sdkKey,
+      backendOrigin: Uri.https('mmp.earnok.site'),
+      backendHeaders: () async => {'Authorization': 'Bearer ${apiKey.trim()}'},
+    );
   }
 
   final String sdkKey;
   final Uri backendOrigin;
   final Future<Map<String, String>> Function()? backendHeaders;
-  final String? _appId;
-  final Future<String?> Function()? _appCheckToken;
-  String? _installToken;
-  DateTime? _installTokenExpiry;
-
   Future<bool>? _inFlight;
   bool _sdkInitialized = false;
 
@@ -53,8 +46,7 @@ class MmpMyTracker {
   Future<bool> _initialize(String? installReferrerString) async {
     final directory = await getApplicationSupportDirectory();
     await directory.create(recursive: true);
-    final suffix = _appId == null ? '' : '_${_appId.toLowerCase()}';
-    final file = File('${directory.path}/mmp_mytracker_install$suffix.json');
+    final file = File('${directory.path}/mmp_mytracker_install.json');
     final state = await file.exists()
         ? (jsonDecode(await file.readAsString()) as Map<String, dynamic>)
         : <String, dynamic>{'id': _newInstallId()};
@@ -105,40 +97,6 @@ class MmpMyTracker {
     _sdkInitialized = true;
   }
 
-  Future<String> _getInstallToken(HttpClient client, String installId) async {
-    if (_installToken != null && _installTokenExpiry!.isAfter(DateTime.now())) {
-      return _installToken!;
-    }
-    final attestation = await _appCheckToken!();
-    if (attestation == null || attestation.isEmpty) {
-      throw StateError('Firebase App Check did not return a token');
-    }
-    final uri = backendOrigin.resolve('/v1/mobile/session');
-    final request = await client.postUrl(uri);
-    request.followRedirects = false;
-    request.headers.contentType = ContentType.json;
-    request.headers.set('X-Firebase-AppCheck', attestation);
-    request.write(jsonEncode({
-      'app_id': _appId,
-      'provider_install_id': installId,
-    }));
-    final response = await request.close().timeout(const Duration(seconds: 10));
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException('MMP session returned HTTP ${response.statusCode}',
-          uri: uri);
-    }
-    final body = await utf8.decoder.bind(response).join().timeout(
-          const Duration(seconds: 10),
-        );
-    final session = jsonDecode(body);
-    if (session is! Map<String, dynamic> || session['token'] is! String) {
-      throw const FormatException('Expected an MMP install token');
-    }
-    _installToken = session['token'] as String;
-    _installTokenExpiry = DateTime.now().add(const Duration(minutes: 4));
-    return _installToken!;
-  }
-
   Future<bool> _request(String method, String id,
       {bool? initialized, String? installReferrerString}) async {
     final uri = backendOrigin.resolve('/v1/mytracker/init').replace(
@@ -154,14 +112,9 @@ class MmpMyTracker {
       ..connectionTimeout = const Duration(seconds: 10);
     try {
       final headers = await backendHeaders?.call();
-      final installToken =
-          _appId == null ? null : await _getInstallToken(client, id);
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       headers?.forEach((name, value) => request.headers.set(name, value));
-      if (installToken != null) {
-        request.headers.set('X-MMP-Install-Token', installToken);
-      }
       if (initialized != null) {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode({
@@ -174,9 +127,6 @@ class MmpMyTracker {
       final response =
           await request.close().timeout(const Duration(seconds: 10));
       if (response.statusCode != HttpStatus.ok) {
-        if (response.statusCode == HttpStatus.unauthorized) {
-          _installToken = null;
-        }
         throw HttpException('MMP request returned HTTP ${response.statusCode}',
             uri: uri);
       }
