@@ -114,17 +114,24 @@ class MmpMyTracker {
     final id = state['id'] as String;
     final decision = state['decision'] as bool?;
     if (decision != null) {
-      if (decision) await _initSdk();
+      if (decision) {
+        await _initSdk();
+        if (state['initialized'] == false) {
+          await _request('POST', id, initialized: true);
+          state['initialized'] = true;
+          await _save(file, state);
+        }
+      }
       return decision;
     }
 
     state.putIfAbsent('installReferrerString', () => installReferrerString);
     final referrer = state['installReferrerString'] as String?;
-    if (state['preview'] == null) {
+    if (state['permission'] == null) {
       await _save(file, state);
       final allowed =
           await _request('GET', id, installReferrerString: referrer);
-      state['preview'] = allowed;
+      state['permission'] = allowed;
       if (!allowed) state['initialized'] = false;
       await _save(file, state);
     }
@@ -141,16 +148,17 @@ class MmpMyTracker {
       await _save(file, state);
     }
 
-    final approved = await _request(
+    await _request(
       'POST',
       id,
       initialized: state['initialized'] as bool,
       installReferrerString: referrer,
     );
-    state['decision'] = state['preview'] == true && approved;
+    state['decision'] = state['permission'];
     await _save(file, state);
-    if (state['decision'] == true) await _initSdk();
-    return state['decision'] as bool;
+    if (state['decision'] != true || state['initialized'] != true) return false;
+    await _initSdk();
+    return true;
   }
 
   Future<void> _initSdk() async {

@@ -35,8 +35,7 @@ secret. Use a distinct MMP key for each app.
 The wrapper checks GET before starting the SDK. POST reports the result
 or skipped initialization, and the decision is cached locally. Requests
 that fail can be retried with the same install ID. A cached denial skips
-SDK startup. If POST denies after GET allowed startup, the SDK already
-started in the current process.
+SDK startup. An approved GET consumes quota before startup. Missing or failed SDK reports do not release the slot.
 
 Exclude `mmp_mytracker_install.json` and its `.tmp` file from backups if a
 reinstall should always start with a fresh decision. The legacy constructor
