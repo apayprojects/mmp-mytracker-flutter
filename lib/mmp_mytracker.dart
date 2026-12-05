@@ -1,0 +1,143 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:mytracker_sdk/mytracker_sdk.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// The app backend exposes GET and POST /v1/mytracker/init and forwards
+/// requests using its server-side MMP credential.
+class MmpMyTracker {
+  MmpMyTracker({
+    required this.sdkKey,
+    required this.backendOrigin,
+    this.backendHeaders,
+  }) {
+    if (backendOrigin.scheme != 'https' || backendOrigin.host.isEmpty) {
+      throw ArgumentError.value(backendOrigin, 'backendOrigin', 'Use HTTPS');
+    }
+    if (sdkKey.trim().isEmpty) throw ArgumentError('SDK key is required');
+  }
+
+  final String sdkKey;
+  final Uri backendOrigin;
+  final Future<Map<String, String>> Function()? backendHeaders;
+
+  Future<bool>? _inFlight;
+  bool _sdkInitialized = false;
+
+  /// Returns the cached or newly finalized install decision.
+  /// Transport failures throw and can be retried on a later call.
+  Future<bool> initialize({String? installReferrerString}) => _inFlight ??=
+      _initialize(installReferrerString).whenComplete(() => _inFlight = null);
+
+  Future<bool> _initialize(String? installReferrerString) async {
+    final directory = await getApplicationSupportDirectory();
+    await directory.create(recursive: true);
+    final file = File('${directory.path}/mmp_mytracker_install.json');
+    final state = await file.exists()
+        ? (jsonDecode(await file.readAsString()) as Map<String, dynamic>)
+        : <String, dynamic>{'id': _newInstallId()};
+    final id = state['id'] as String;
+    final decision = state['decision'] as bool?;
+    if (decision != null) {
+      if (decision) await _initSdk();
+      return decision;
+    }
+
+    state.putIfAbsent('installReferrerString', () => installReferrerString);
+    final referrer = state['installReferrerString'] as String?;
+    if (state['preview'] == null) {
+      await _save(file, state);
+      final allowed =
+          await _request('GET', id, installReferrerString: referrer);
+      state['preview'] = allowed;
+      if (!allowed) state['initialized'] = false;
+      await _save(file, state);
+    }
+
+    if (state['initialized'] == null) {
+      var initialized = false;
+      try {
+        await _initSdk();
+        initialized = true;
+      } catch (_) {
+        // Report the failed initialization attempt before returning a decision.
+      }
+      state['initialized'] = initialized;
+      await _save(file, state);
+    }
+
+    final approved = await _request(
+      'POST',
+      id,
+      initialized: state['initialized'] as bool,
+      installReferrerString: referrer,
+    );
+    state['decision'] = state['preview'] == true && approved;
+    await _save(file, state);
+    return state['decision'] as bool;
+  }
+
+  Future<void> _initSdk() async {
+    if (_sdkInitialized) return;
+    await MyTracker.init(sdkKey);
+    _sdkInitialized = true;
+  }
+
+  Future<bool> _request(String method, String id,
+      {bool? initialized, String? installReferrerString}) async {
+    final uri = backendOrigin.resolve('/v1/mytracker/init').replace(
+          queryParameters: method == 'GET'
+              ? {
+                  'provider_install_id': id,
+                  if (installReferrerString != null)
+                    'installReferrerString': installReferrerString,
+                }
+              : null,
+        );
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final headers = await backendHeaders?.call();
+      final request = await client.openUrl(method, uri);
+      request.followRedirects = false;
+      headers?.forEach((name, value) => request.headers.set(name, value));
+      if (initialized != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode({
+          'provider_install_id': id,
+          'initialized': initialized,
+          if (installReferrerString != null)
+            'installReferrerString': installReferrerString,
+        }));
+      }
+      final response =
+          await request.close().timeout(const Duration(seconds: 10));
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('MMP request returned HTTP ${response.statusCode}',
+            uri: uri);
+      }
+      final body = await utf8.decoder.bind(response).join().timeout(
+            const Duration(seconds: 10),
+          );
+      final decision = jsonDecode(body);
+      if (decision is! bool)
+        throw const FormatException('Expected a boolean MMP decision');
+      return decision;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<void> _save(File file, Map<String, dynamic> state) async {
+    final pending = File('${file.path}.tmp');
+    await pending.writeAsString(jsonEncode(state), flush: true);
+    await pending.rename(file.path);
+  }
+
+  static String _newInstallId() {
+    final random = Random.secure();
+    return base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
+  }
+}
