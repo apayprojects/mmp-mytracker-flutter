@@ -115,11 +115,21 @@ class MmpMyTracker {
     final decision = state['decision'] as bool?;
     if (decision != null) {
       if (decision) {
-        await _initSdk();
-        if (state['initialized'] == false) {
-          await _request('POST', id, initialized: true);
-          state['initialized'] = true;
+        var initialized = state['initialized'] == true;
+        if (!initialized) {
+          try {
+            await _initSdk();
+            initialized = true;
+          } catch (_) {
+            // Keep the approved server decision cached and retry SDK startup later.
+          }
+          state['initialized'] = initialized;
           await _save(file, state);
+          try {
+            await _request('POST', id, initialized: initialized);
+          } catch (_) {
+            // A later launch retries the status report without requesting GET again.
+          }
         }
       }
       return decision;
@@ -136,7 +146,9 @@ class MmpMyTracker {
       await _save(file, state);
     }
 
-    if (state['initialized'] == null) {
+    if (state['permission'] != true) {
+      state['initialized'] = false;
+    } else if (state['initialized'] != true) {
       var initialized = false;
       try {
         await _initSdk();
@@ -146,19 +158,23 @@ class MmpMyTracker {
       }
       state['initialized'] = initialized;
       await _save(file, state);
+      await _request(
+        'POST',
+        id,
+        initialized: initialized,
+        installReferrerString: referrer,
+      );
+    } else {
+      await _request(
+        'POST',
+        id,
+        initialized: true,
+        installReferrerString: referrer,
+      );
     }
-
-    await _request(
-      'POST',
-      id,
-      initialized: state['initialized'] as bool,
-      installReferrerString: referrer,
-    );
     state['decision'] = state['permission'];
     await _save(file, state);
-    if (state['decision'] != true || state['initialized'] != true) return false;
-    await _initSdk();
-    return true;
+    return state['decision'] == true && state['initialized'] == true;
   }
 
   Future<void> _initSdk() async {
