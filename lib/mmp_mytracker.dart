@@ -215,3 +215,80 @@ class MmpMyTracker {
     return base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
   }
 }
+
+/// Process-wide MyTracker integration for apps using one MMP credential.
+abstract final class MmpTracker {
+  static MmpMyTracker? _tracker;
+  static (String, String)? _credentials;
+
+  /// Checks the install decision and starts the SDK if allowed.
+  /// Request failures propagate so the app can retry with the same keys.
+  static Future<void> init({
+    required String sdkKey,
+    required String apiKey,
+    String? installReferrerString,
+  }) async {
+    final credentials = (sdkKey, apiKey.trim());
+    if (_credentials != null && _credentials != credentials) {
+      throw StateError(
+          'MmpTracker already uses different keys in this process');
+    }
+    final tracker = _tracker ??= MmpMyTracker.direct(
+      sdkKey: credentials.$1,
+      apiKey: credentials.$2,
+    );
+    _credentials = credentials;
+    await tracker.initialize(installReferrerString: installReferrerString);
+  }
+
+  static bool get isTrackingEnabled => _tracker?.isTrackingEnabled ?? false;
+
+  static MyTrackerConfig get trackerConfig => MyTracker.trackerConfig;
+  static MyTrackerParams get trackerParams => MyTracker.trackerParams;
+
+  static Future<bool> isDebugMode() => MyTracker.isDebugMode();
+
+  static Future<void> setDebugMode(bool enabled) async {
+    await MyTracker.setDebugMode(enabled);
+  }
+
+  static Future<void> trackEvent(String name,
+      {Map<String, String>? params}) async {
+    await _tracker?.trackEvent(name, params: params);
+  }
+
+  static Future<void> trackInviteEvent({Map<String, String>? params}) async {
+    await _tracker?.trackInviteEvent(params: params);
+  }
+
+  static Future<void> trackLevelEvent(int level,
+      {Map<String, String>? params}) async {
+    await _tracker?.trackLevelEvent(level, params: params);
+  }
+
+  static Future<void> trackLoginEvent(String userId,
+      {String? vkConnectId, Map<String, String>? params}) async {
+    await _tracker?.trackLoginEvent(userId,
+        vkConnectId: vkConnectId, params: params);
+  }
+
+  static Future<void> trackRegistrationEvent(String userId,
+      {String? vkConnectId, Map<String, String>? params}) async {
+    await _tracker?.trackRegistrationEvent(userId,
+        vkConnectId: vkConnectId, params: params);
+  }
+
+  static Future<void> flush() async {
+    await _tracker?.flush();
+  }
+
+  static Future<String?> getInstanceId() async =>
+      await _tracker?.getInstanceId();
+
+  static Future<String?> handleDeeplink(String uri) async =>
+      await _tracker?.handleDeeplink(uri);
+
+  static void setAttributionListener(MyTrackerAttributionListener? listener) {
+    _tracker?.setAttributionListener(listener);
+  }
+}

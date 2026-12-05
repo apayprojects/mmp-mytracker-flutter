@@ -20,17 +20,15 @@ Use your separate MyTracker SDK key for SDK initialization.
 ```dart
 import 'package:mmp_mytracker/mmp_mytracker.dart';
 
-final tracker = MmpMyTracker.direct(
+Future<void> initializeTracking(String? rawInstallReferrer) => MmpTracker.init(
   sdkKey: const String.fromEnvironment('MYTRACKER_SDK_KEY'),
   apiKey: const String.fromEnvironment('MMP_API_KEY'),
+  installReferrerString: rawInstallReferrer,
 );
-
-Future<bool> initializeTracking(String? rawInstallReferrer) =>
-    tracker.initialize(installReferrerString: rawInstallReferrer);
 ```
 
 Set both Dart build defines, handle tracking consent before initialization,
-and reuse one wrapper instance per process. Pass the full raw install
+before running the app. Pass the full raw install
 referrer or null if unavailable. A mobile build does not keep its API key
 secret. Use a distinct MMP key for each app.
 
@@ -48,15 +46,13 @@ See the [Flutter integration guide](https://mmp.earnok.site/docs/flutter).
 
 ## Track events
 
-Use the same wrapper instance throughout the app. The wrapper includes
+Call MmpTracker.init once at startup, then use the static event methods anywhere. The wrapper includes
 `mytracker_sdk` as a dependency, so your app only needs to import
 `package:mmp_mytracker/mmp_mytracker.dart`.
 
 ```dart
-if (await tracker.initialize(installReferrerString: rawInstallReferrer)) {
-  await tracker.trackEvent('onboarding_completed', params: {'step': 'done'});
-  await tracker.trackLoginEvent('user-123');
-}
+await MmpTracker.trackEvent('onboarding_completed', params: {'step': 'done'});
+await MmpTracker.trackLoginEvent('user-123');
 ```
 
 The wrapper also forwards registration, invite, and level events, plus
