@@ -5,6 +5,13 @@ import 'dart:math';
 import 'package:mytracker_sdk/mytracker_sdk.dart';
 import 'package:path_provider/path_provider.dart';
 
+export 'package:mytracker_sdk/mytracker_sdk.dart'
+    show
+        MyTrackerAttributionListener,
+        MyTrackerConfig,
+        MyTrackerGender,
+        MyTrackerParams;
+
 /// Initializes MyTracker after the MMP service approves an install.
 class MmpMyTracker {
   MmpMyTracker({
@@ -37,11 +44,65 @@ class MmpMyTracker {
   final Future<Map<String, String>> Function()? backendHeaders;
   Future<bool>? _inFlight;
   bool _sdkInitialized = false;
+  bool _approved = false;
+
+  /// Whether tracking calls can be forwarded in the current process.
+  bool get isTrackingEnabled => _approved && _sdkInitialized;
+
+  /// Configure the native SDK before calling [initialize].
+  MyTrackerConfig get trackerConfig => MyTracker.trackerConfig;
+
+  MyTrackerParams get trackerParams => MyTracker.trackerParams;
+
+  Future<bool> isDebugMode() => MyTracker.isDebugMode();
+
+  Future<void> setDebugMode(bool enabled) async {
+    await MyTracker.setDebugMode(enabled);
+  }
+
+  Future<void> trackEvent(String name, {Map<String, String>? params}) =>
+      _forwardEvent(() => MyTracker.trackEvent(name, params));
+
+  Future<void> trackInviteEvent({Map<String, String>? params}) =>
+      _forwardEvent(() => MyTracker.trackInviteEvent(params));
+
+  Future<void> trackLevelEvent(int level, {Map<String, String>? params}) =>
+      _forwardEvent(() => MyTracker.trackLevelEvent(level, params));
+
+  Future<void> trackLoginEvent(String userId,
+          {String? vkConnectId, Map<String, String>? params}) =>
+      _forwardEvent(
+          () => MyTracker.trackLoginEvent(userId, vkConnectId, params));
+
+  Future<void> trackRegistrationEvent(String userId,
+          {String? vkConnectId, Map<String, String>? params}) =>
+      _forwardEvent(
+        () => MyTracker.trackRegistrationEvent(userId, vkConnectId, params),
+      );
+
+  Future<void> flush() => _forwardEvent(MyTracker.flush);
+
+  Future<String?> getInstanceId() async =>
+      isTrackingEnabled ? await MyTracker.getInstanceId() : null;
+
+  Future<String?> handleDeeplink(String uri) async =>
+      isTrackingEnabled ? await MyTracker.handleDeeplink(uri) : null;
+
+  void setAttributionListener(MyTrackerAttributionListener? listener) {
+    if (isTrackingEnabled) MyTracker.setAttributionListener(listener);
+  }
+
+  Future<void> _forwardEvent(Future<dynamic> Function() send) async {
+    if (isTrackingEnabled) await send();
+  }
 
   /// Returns the cached or newly finalized install decision.
   /// Transport failures throw and can be retried on a later call.
-  Future<bool> initialize({String? installReferrerString}) => _inFlight ??=
-      _initialize(installReferrerString).whenComplete(() => _inFlight = null);
+  Future<bool> initialize({String? installReferrerString}) =>
+      _inFlight ??= _initialize(installReferrerString).then((approved) {
+        _approved = approved;
+        return approved;
+      }).whenComplete(() => _inFlight = null);
 
   Future<bool> _initialize(String? installReferrerString) async {
     final directory = await getApplicationSupportDirectory();
@@ -88,6 +149,7 @@ class MmpMyTracker {
     );
     state['decision'] = state['preview'] == true && approved;
     await _save(file, state);
+    if (state['decision'] == true) await _initSdk();
     return state['decision'] as bool;
   }
 

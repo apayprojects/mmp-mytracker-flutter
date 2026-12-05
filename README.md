@@ -45,3 +45,23 @@ reinstall should always start with a fresh decision. The legacy constructor
 still supports deployments that route requests through their own backend.
 
 See the [Flutter integration guide](https://mmp.earnok.site/docs/flutter).
+
+## Track events
+
+Use the same wrapper instance throughout the app. The wrapper includes
+`mytracker_sdk` as a dependency, so your app only needs to import
+`package:mmp_mytracker/mmp_mytracker.dart`.
+
+```dart
+if (await tracker.initialize(installReferrerString: rawInstallReferrer)) {
+  await tracker.trackEvent('onboarding_completed', params: {'step': 'done'});
+  await tracker.trackLoginEvent('user-123');
+}
+```
+
+The wrapper also forwards registration, invite, and level events, plus
+`flush`, `getInstanceId`, `handleDeeplink`, and `setAttributionListener`.
+Register attribution listeners after approval. Event calls made before
+approval or after denial are skipped without buffering. You can configure
+SDK settings before calling `initialize` through `trackerConfig`,
+`trackerParams`, and `setDebugMode`.
