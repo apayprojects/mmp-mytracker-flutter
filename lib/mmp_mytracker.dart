@@ -112,69 +112,51 @@ class MmpMyTracker {
         ? (jsonDecode(await file.readAsString()) as Map<String, dynamic>)
         : <String, dynamic>{'id': _newInstallId()};
     final id = state['id'] as String;
-    final decision = state['decision'] as bool?;
-    if (decision != null) {
-      if (decision) {
-        var initialized = state['initialized'] == true;
-        if (!initialized) {
-          try {
-            await _initSdk();
-            initialized = true;
-          } catch (_) {
-            // Keep the approved server decision cached and retry SDK startup later.
-          }
-          state['initialized'] = initialized;
-          await _save(file, state);
-          try {
-            await _request('POST', id, initialized: initialized);
-          } catch (_) {
-            // A later launch retries the status report without requesting GET again.
-          }
-        }
-      }
-      return decision;
-    }
-
     state.putIfAbsent('installReferrerString', () => installReferrerString);
     final referrer = state['installReferrerString'] as String?;
-    if (state['permission'] == null) {
+    var decision = (state['decision'] ?? state['permission']) as bool?;
+    if (decision == null) {
       await _save(file, state);
-      final allowed =
-          await _request('GET', id, installReferrerString: referrer);
-      state['permission'] = allowed;
-      if (!allowed) state['initialized'] = false;
+      decision = await _request('GET', id, installReferrerString: referrer);
+      state['decision'] = decision;
       await _save(file, state);
     }
 
-    if (state['permission'] != true) {
-      state['initialized'] = false;
-    } else if (state['initialized'] != true) {
-      var initialized = false;
-      try {
-        await _initSdk();
-        initialized = true;
-      } catch (_) {
-        // Report the failed initialization attempt before returning a decision.
-      }
-      state['initialized'] = initialized;
-      await _save(file, state);
-      await _request(
-        'POST',
-        id,
-        initialized: initialized,
-        installReferrerString: referrer,
-      );
-    } else {
-      await _request(
-        'POST',
-        id,
-        initialized: true,
-        installReferrerString: referrer,
-      );
+    if (!decision) return false;
+
+    final previouslyInitialized = state['initialized'] == true;
+    // Older cache files only saved a final decision after POST succeeded.
+    final alreadyReported = state['reported'] == true ||
+        (state['reported'] == null && previouslyInitialized &&
+            state['decision'] == true);
+    Object? startupError;
+    StackTrace? startupStack;
+    try {
+      // Native SDK state belongs to the running process, never to the cache.
+      await _initSdk();
+    } catch (error, stack) {
+      startupError = error;
+      startupStack = stack;
     }
-    state['decision'] = state['permission'];
-    await _save(file, state);
-    return state['decision'] == true && state['initialized'] == true;
+
+    if (!alreadyReported || (!previouslyInitialized && _sdkInitialized)) {
+      state['decision'] = decision;
+      state['initialized'] = _sdkInitialized;
+      state['reported'] = false;
+      await _save(file, state);
+      try {
+        await _request('POST', id,
+            initialized: _sdkInitialized, installReferrerString: referrer);
+        state['reported'] = true;
+        await _save(file, state);
+      } catch (_) {
+        if (startupError == null) rethrow;
+      }
+    }
+    if (startupError != null) {
+      Error.throwWithStackTrace(startupError, startupStack!);
+    }
+    return true;
   }
 
   Future<void> _initSdk() async {
