@@ -145,8 +145,11 @@ class MmpMyTracker {
       state['reported'] = false;
       await _save(file, state);
       try {
-        await _request('POST', id,
+        final confirmed = await _request('POST', id,
             initialized: _sdkInitialized, installReferrerString: referrer);
+        if (_sdkInitialized && !confirmed) {
+          throw StateError('MMP did not confirm SDK initialization');
+        }
         state['reported'] = true;
         await _save(file, state);
       } catch (_) {
@@ -156,7 +159,25 @@ class MmpMyTracker {
     if (startupError != null) {
       Error.throwWithStackTrace(startupError, startupStack!);
     }
+    if (_sdkInitialized) {
+      await _trackInstallOnce(file, state, id);
+    }
     return true;
+  }
+
+  Future<void> _trackInstallOnce(
+      File file, Map<String, dynamic> state, String id) async {
+    if (state['installEventAttempted'] == true) return;
+    // Reserve the event before the native call so an interrupted launch
+    // cannot enqueue the same event again. The SDK owns upload retries.
+    state['installEventAttempted'] = true;
+    try {
+      await _save(file, state);
+      await MyTracker.trackEvent('install', {'mmp_install_id': id});
+      await MyTracker.flush();
+    } catch (_) {
+      // Telemetry failure must not disable tracking for an approved install.
+    }
   }
 
   Future<void> _initSdk() async {
